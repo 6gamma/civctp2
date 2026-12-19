@@ -18,42 +18,17 @@ jobs:
       - name: Setup MSBuild (Visual Studio 2022)
         uses: microsoft/setup-msbuild@v2
 
-      - name: Setup flex, bison, byacc & repo bin in PATH
-        shell: pwsh
-        run: |
-          if (Test-Path "bin") {
-            $binPath = (Resolve-Path "bin").Path
-            Write-Host "Repo bin contents:"
-            Get-ChildItem $binPath | ForEach-Object { Write-Host "  $($_.Name)" }
-            Add-Content -Path $env:GITHUB_PATH -Value $binPath
-          }
-          choco install winflexbison3 -y --no-progress
-          $toolsDir = "C:\ctp2_tools"
-          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
-          $winFlex = Get-Command win_flex.exe -ErrorAction SilentlyContinue
-          $winBison = Get-Command win_bison.exe -ErrorAction SilentlyContinue
-          if ($winFlex) {
-            Copy-Item $winFlex.Source (Join-Path $toolsDir "flex.exe") -Force
-          }
-          if ($winBison) {
-            Copy-Item $winBison.Source (Join-Path $toolsDir "bison.exe") -Force
-            if (-not (Test-Path "bin\byacc.exe")) {
-              Copy-Item $winBison.Source (Join-Path $toolsDir "byacc.exe") -Force
-            }
-          }
-          Add-Content -Path $env:GITHUB_PATH -Value $toolsDir
-
       - name: Install NASM & BuildCustomizations
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -property installationPath
+          $vsPath = &$vswhere -latest -property installationPath
           Write-Host "VS Path: $vsPath"
 
-          $vcDir = Join-Path $vsPath "VC"
-          $bcDir = Join-Path $vsPath "MSBuild\Microsoft\VC\v170\BuildCustomizations"
+          $vcDir = Join-Path$vsPath "VC"
+          $bcDir = Join-Path$vsPath "MSBuild\Microsoft\VC\v170\BuildCustomizations"
           if (-not (Test-Path $bcDir)) {
-            $bcDir = (Get-ChildItem -Path $vsPath -Directory -Recurse -Filter "BuildCustomizations" | Select-Object -First 1).FullName
+            $bcDir = (Get-ChildItem -Path$vsPath -Directory -Recurse -Filter "BuildCustomizations" | Select-Object -First 1).FullName
           }
           Write-Host "BuildCustomizations: $bcDir"
 
@@ -63,63 +38,42 @@ jobs:
               Expand-Archive -Path $nasmZip.FullName -DestinationPath "NASM\extracted" -Force
               Get-ChildItem -Path "NASM\extracted" -Recurse -Filter "*.exe" | Copy-Item -Destination $vcDir -Force
               Get-ChildItem -Path "NASM\extracted" -Recurse -Filter "*.exe" | ForEach-Object {
-                Add-Content -Path $env:GITHUB_PATH -Value $_.DirectoryName
+                Add-Content -Path $env:GITHUB_PATH -Value$_.DirectoryName
               }
             }
-            Get-ChildItem -Path "NASM" -File | Where-Object { $_.Extension -in ".props", ".targets", ".xml" } | Copy-Item -Destination $bcDir -Force
+            Get-ChildItem -Path "NASM" -File | Where-Object { $_.Extension -in ".props", ".targets", ".xml" } \vert{} Copy-Item -Destination $bcDir -Force
           }
 
-      - name: Locate Main CTP2 Solution and Build x64 SDL2
-        shell: pwsh
-        env:
-          CDKDIR: ${{ github.workspace }}
-        run: |
-          $allSlns = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "*.sln"
-          Write-Host "All .sln files:"
-          $allSlns | ForEach-Object { Write-Host "  $($_.FullName)" }
-
-          $sln = $allSlns | Where-Object { $_.FullName -notmatch '\\libs\\' } | Sort-Object { $_.DirectoryName.Length } | Select-Object -First 1
-          if (-not $sln) {
-            $sln = $allSlns | Where-Object { $_.Name -match 'ctp|civ' } | Select-Object -First 1
-          }
-          if (-not $sln) {
-            throw "Main CTP2 .sln file not found under ctp2_code"
-          }
-          Write-Host "Using solution: $($sln.FullName)"
-
-          $slnText = Get-Content $sln.FullName -Raw
-          $configs = [regex]::Matches($slnText, '([^\r\n=]+)\|x64\s*=') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique
-          Write-Host "Available x64 configs: $($configs -join ', ')"
-
-          $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Final|Release' -and $_ -notmatch 'Log|Debug' } | Select-Object -First 1
-          if (-not $chosen) {
-            $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -notmatch 'Debug' } | Select-Object -First 1
-          }
-          if (-not $chosen) {
-            $chosen = $configs | Where-Object { $_ -match 'Final|Release' } | Select-Object -First 1
-          }
-          if (-not $chosen) {
-            $chosen = $configs | Select-Object -First 1
-          }
-          Write-Host "Selected configuration: $chosen | Platform: x64"
-
-          msbuild $sln.FullName /m /p:Configuration="$chosen" /p:Platform=x64 /p:PlatformToolset=v143 /v:minimal
-
-      - name: Collect built ctp2.exe and DLLs
+      - name: Setup CDKDIR (flex/byacc/bison) & tmp folders
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "release_korean_win64" | Out-Null
-          $exes = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "ctp2.exe" | Sort-Object LastWriteTime -Descending
-          if (-not $exes) {
-            throw "ctp2.exe not found after build!"
-          }
-          $mainExe = $exes | Select-Object -First 1
-          Write-Host "Built exe: $($mainExe.FullName)"
-          Copy-Item $mainExe.FullName -Destination "release_korean_win64\ctp2.exe" -Force
-          Get-ChildItem -Path $mainExe.DirectoryName -Filter "*.dll" | Copy-Item -Destination "release_korean_win64\" -Force
+          $cdkBin = Join-Path "${{ github.workspace }}" "bin"
+          New-Item -ItemType Directory -Force -Path "D:\tmp", "C:\tmp", $cdkBin | Out-Null
 
-      - name: Upload CTP2 Korean Win64 Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: CTP2-Korean-Win64-SDL2
-          path: release_korean_win64/
+          Write-Host "Existing bin contents:"
+          Get-ChildItem -Path $cdkBin -ErrorAction SilentlyContinue | Select-Object Name
+
+          if (Test-Path "ctp2_code\gs\dbgen\dbgen.vcxproj") {
+            Write-Host "dbgen.vcxproj custom build commands:"
+            Select-String -Path "ctp2_code\gs\dbgen\dbgen.vcxproj" -Pattern "<Command>" | ForEach-Object { Write-Host $_.Line.Trim() }
+          }
+
+          if (-not (Test-Path (Join-Path $cdkBin "flex.exe"))) {
+            Write-Host "flex.exe not found in bin; installing winflexbison3..."
+            choco install winflexbison3 -y --no-progress
+            $winFlex = Get-ChildItem -Path "C:\ProgramData\chocolatey" -Recurse -Filter "win_flex.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $winBison = Get-ChildItem -Path "C:\ProgramData\chocolatey" -Recurse -Filter "win_bison.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($winFlex) {
+              Copy-Item $winFlex.FullName -Destination (Join-Path$cdkBin "flex.exe") -Force
+              Copy-Item $winFlex.FullName -Destination (Join-Path$cdkBin "win_flex.exe") -Force
+            }
+            if ($winBison) {
+              Copy-Item $winBison.FullName -Destination (Join-Path$cdkBin "bison.exe") -Force
+              Copy-Item $winBison.FullName -Destination (Join-Path$cdkBin "win_bison.exe") -Force
+              if (-not (Test-Path (Join-Path $cdkBin "byacc.exe"))) {
+                Copy-Item $winBison.FullName -Destination (Join-Path$cdkBin "byacc.exe") -Force
+              }
+              $bisonData = Join-Path$winBison.DirectoryName "data"
+              if (Test-Path $bisonData) {
+                Copy-Item $bisonData -Destination (Join-Path$cdkBin "data") -Recurse -Force
+              }
