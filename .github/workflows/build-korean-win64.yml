@@ -50,16 +50,7 @@ jobs:
           $cdkBin = Join-Path "${{ github.workspace }}" "bin"
           New-Item -ItemType Directory -Force -Path "D:\tmp", "C:\tmp", $cdkBin | Out-Null
 
-          Write-Host "Existing bin contents:"
-          Get-ChildItem -Path $cdkBin -ErrorAction SilentlyContinue | Select-Object Name
-
-          if (Test-Path "ctp2_code\gs\dbgen\dbgen.vcxproj") {
-            Write-Host "dbgen.vcxproj custom build commands:"
-            Select-String -Path "ctp2_code\gs\dbgen\dbgen.vcxproj" -Pattern "<Command>" | ForEach-Object { Write-Host $_.Line.Trim() }
-          }
-
           if (-not (Test-Path (Join-Path $cdkBin "flex.exe"))) {
-            Write-Host "flex.exe not found in bin; installing winflexbison3..."
             choco install winflexbison3 -y --no-progress
             $winFlex = Get-ChildItem -Path "C:\ProgramData\chocolatey" -Recurse -Filter "win_flex.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
             $winBison = Get-ChildItem -Path "C:\ProgramData\chocolatey" -Recurse -Filter "win_bison.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -83,9 +74,8 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $cdkBin
           Add-Content -Path $env:GITHUB_ENV -Value "CDKDIR=$cdkBin"
           Write-Host "Final CDKDIR: $cdkBin"
-          Get-ChildItem -Path $cdkBin | Select-Object Name
 
-      - name: Locate Solution and Build x64 SDL2 Release
+      - name: Build ctp2.exe (x64 Final-SDL)
         shell: pwsh
         run: |
           $sln = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "*.sln" |
@@ -101,19 +91,28 @@ jobs:
           $configs = [regex]::Matches($slnText, '([^\r\n=]+)\|x64\s*=') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique
           Write-Host "Available x64 configs: $($configs -join ', ')"
 
-          $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Release' -and $_ -notmatch 'Log' } | Select-Object -First 1
+          $chosen = $configs | Where-Object { $_ -eq 'Final-SDL' } | Select-Object -First 1
           if (-not $chosen) {
-            $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Final' } | Select-Object -First 1
+            $chosen = $configs | Where-Object { $_ -match 'Final' -and $_ -match 'SDL' } | Select-Object -First 1
+          }
+          if (-not $chosen) {
+            $chosen = $configs | Where-Object { $_ -match 'Release' -and $_ -match 'SDL' -and $_ -notmatch 'Log' } | Select-Object -First 1
           }
           if (-not $chosen) {
             $chosen = $configs | Where-Object { $_ -match 'SDL' } | Select-Object -First 1
           }
           if (-not $chosen) {
-            $chosen = "Final"
+            $chosen = "Final-SDL"
           }
-          Write-Host "Selected configuration: $chosen | Platform: x64 | CDKDIR: $env:CDKDIR"
 
-          msbuild $sln.FullName /m /p:Configuration="$chosen" /p:Platform=x64 /p:PlatformToolset=v143 /p:CDKDIR="$env:CDKDIR" /v:minimal
+          $ctpTarget = [regex]::Match($slnText, 'Project\("[^"]+"\)\s*=\s*"([^"]+)",\s*"[^"]*ctp2\.vcxproj"').Groups[1].Value
+          Write-Host "Selected configuration: $chosen | Platform: x64 | Target: $ctpTarget"
+
+          if ($ctpTarget) {
+            msbuild $sln.FullName /t:$ctpTarget /m /p:Configuration="$chosen" /p:Platform=x64 /p:PlatformToolset=v143 /p:CDKDIR="$env:CDKDIR" /v:minimal
+          } else {
+            msbuild $sln.FullName /m /p:Configuration="$chosen" /p:Platform=x64 /p:PlatformToolset=v143 /p:CDKDIR="$env:CDKDIR" /v:minimal
+          }
 
       - name: Collect built ctp2.exe and DLLs
         shell: pwsh
