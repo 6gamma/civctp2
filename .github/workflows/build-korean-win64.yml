@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'ctp2_code/ui/aui_common/aui_bitmapfont.*'
+      - 'ctp2_code/libs/anet/**'
       - '.github/workflows/build-korean-win64*.yml'
 
 jobs:
