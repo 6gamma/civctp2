@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - 'ctp2_code/ui/aui_common/aui_bitmapfont.*'
-      - '.github/workflows/build-korean-win64.yml'
+      - '.github/workflows/build-korean-win64*.yml'
 
 jobs:
   build-win64-sdl2:
@@ -75,6 +75,80 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "CDKDIR=$cdkBin"
           Write-Host "Final CDKDIR: $cdkBin"
 
+      - name: Fix anet x64/Final-SDL build issue & diagnose
+        shell: pwsh
+        run: |
+          $commapi = Get-ChildItem -Path "ctp2_code\libs\anet" -Recurse -Filter "commapi.h" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($commapi) {
+            Write-Host "=== commapi.h (commSetParam context) ==="
+            Select-String -Path $commapi.FullName -Pattern "commSetParam" -Context 6,3 | ForEach-Object { Write-Host $_ }
+          }
+
+          $anetProj = Get-ChildItem -Path "ctp2_code\libs\anet" -Recurse -Filter "anet.vcxproj" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $ctpProj = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "ctp2.vcxproj" -ErrorAction SilentlyContinue | Select-Object -First 1
+
+          if ($anetProj) {
+            $anetXml = Get-Content $anetProj.FullName -Raw
+            Write-Host "=== anet.vcxproj PreprocessorDefinitions ==="
+            [regex]::Matches($anetXml, '<ItemDefinitionGroup[^>]*>[\s\S]*?</ItemDefinitionGroup>') | ForEach-Object {
+              $cond = [regex]::Match($_.Value, 'Condition="([^"]+)"').Groups[1].Value
+              $defs = [regex]::Match($_.Value, '<PreprocessorDefinitions>([^<]+)</PreprocessorDefinitions>').Groups[1].Value
+              Write-Host "  [$cond] => $defs"
+            }
+
+            # Sync missing defines (such as dp_ANET2 / comm_INST / DP_API) from Win32 Release/Final into x64 configs
+            $win32Defs = ""
+            [regex]::Matches($anetXml, '<ItemDefinitionGroup[^>]*Condition="[^"]*Win32[^"]*"[^>]*>[\s\S]*?</ItemDefinitionGroup>') | ForEach-Object {
+              $d = [regex]::Match($_.Value, '<PreprocessorDefinitions>([^<]+)</PreprocessorDefinitions>').Groups[1].Value
+              if ($d.Length -gt $win32Defs.Length) { $win32Defs = $d }
+            }
+
+            # Check if commapi.h guards 3-arg commSetParam behind a macro (e.g. comm_INST or dp_ANET2)
+            $extraMacros = @()
+            if ($commapi) {
+              $ch = Get-Content $commapi.FullName -Raw
+              if ($ch -match '#if(?:def)?\s+([A-Za-z0-9_]+)[\s\S]{0,200}commSetParam\s*\([^)]*,[^)]*,') {
+                $macro = $Matches[1]
+                Write-Host "Detected 3-arg commSetParam guard macro in commapi.h: $macro"
+                $extraMacros += $macro
+              }
+            }
+            if ($win32Defs) {
+              foreach ($tok in ($win32Defs -split ';')) {
+                $t = $tok.Trim()
+                if ($t -and $t -notin @('WIN32', '_DEBUG', 'NDEBUG', '%(PreprocessorDefinitions)', 'DEBUG') -and $t -notmatch '^_') {
+                  $extraMacros += $t
+                }
+              }
+            }
+            $extraMacros = $extraMacros | Select-Object -Unique
+            if ($extraMacros.Count -gt 0) {
+              $macroStr = ($extraMacros -join ';')
+              Write-Host "Injecting macros into anet.vcxproj x64 PreprocessorDefinitions: $macroStr"
+              $anetXmlNew = [regex]::Replace($anetXml, '(<ItemDefinitionGroup[^>]*Condition="[^"]*x64[^"]*"[^>]*>[\s\S]*?<PreprocessorDefinitions>)([^<]*)(</PreprocessorDefinitions>)', {
+                param($m)
+                $existing = $m.Groups[2].Value
+                $toAdd = @()
+                foreach ($em in $extraMacros) {
+                  if ($existing -notmatch "(?:^|;)$([regex]::Escape($em))(?:$|;)") {
+                    $toAdd += $em
+                  }
+                }
+                if ($toAdd.Count -gt 0) {
+                  return $m.Groups[1].Value + ($toAdd -join ';') + ';' + $existing + $m.Groups[3].Value
+                }
+                return $m.Value
+              })
+              Set-Content -Path $anetProj.FullName -Value $anetXmlNew -Encoding UTF8
+            }
+          }
+
+          if ($ctpProj) {
+            $ctpXml = Get-Content $ctpProj.FullName -Raw
+            $linksAnet = $ctpXml -match 'anet[^"<]*\.lib'
+            Write-Host "Does ctp2.vcxproj reference anet*.lib? $linksAnet"
+          }
+
       - name: Build ctp2.exe (x64 Final-SDL)
         shell: pwsh
         run: |
@@ -97,9 +171,6 @@ jobs:
           }
           if (-not $chosen) {
             $chosen = $configs | Where-Object { $_ -match 'Release' -and $_ -match 'SDL' -and $_ -notmatch 'Log' } | Select-Object -First 1
-          }
-          if (-not $chosen) {
-            $chosen = $configs | Where-Object { $_ -match 'SDL' } | Select-Object -First 1
           }
           if (-not $chosen) {
             $chosen = "Final-SDL"
