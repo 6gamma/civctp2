@@ -1,0 +1,93 @@
+name: Build CTP2 Korean (Win64 SDL2)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ctp2_code/ui/aui_common/aui_bitmapfont.*'
+      - '.github/workflows/build-korean-win64.yml'
+
+jobs:
+  build-win64-sdl2:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild (Visual Studio 2022)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Install NASM & BuildCustomizations
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          Write-Host "VS Path: $vsPath"
+
+          $vcDir = Join-Path $vsPath "VC"
+          $bcDir = Join-Path $vsPath "MSBuild\Microsoft\VC\v170\BuildCustomizations"
+          if (-not (Test-Path $bcDir)) {
+            $bcDir = (Get-ChildItem -Path $vsPath -Directory -Recurse -Filter "BuildCustomizations" | Select-Object -First 1).FullName
+          }
+          Write-Host "BuildCustomizations: $bcDir"
+
+          if (Test-Path "NASM") {
+            $nasmZip = Get-ChildItem -Path "NASM" -Filter "*.zip" | Select-Object -First 1
+            if ($nasmZip) {
+              Expand-Archive -Path $nasmZip.FullName -DestinationPath "NASM\extracted" -Force
+              Get-ChildItem -Path "NASM\extracted" -Recurse -Filter "*.exe" | Copy-Item -Destination $vcDir -Force
+              Get-ChildItem -Path "NASM\extracted" -Recurse -Filter "*.exe" | ForEach-Object {
+                Add-Content -Path $env:GITHUB_PATH -Value $_.DirectoryName
+              }
+            }
+            Get-ChildItem -Path "NASM" -File | Where-Object { $_.Extension -in ".props", ".targets", ".xml" } | Copy-Item -Destination $bcDir -Force
+          }
+
+      - name: Locate Solution and Build x64 SDL2 Release
+        shell: pwsh
+        env:
+          CDKDIR: ${{ github.workspace }}
+        run: |
+          $sln = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "*.sln" | Sort-Object { $_.Name.Length } | Select-Object -First 1
+          if (-not $sln) {
+            throw "No .sln file found under ctp2_code"
+          }
+          Write-Host "Found solution: $($sln.FullName)"
+
+          $slnText = Get-Content $sln.FullName -Raw
+          $configs = [regex]::Matches($slnText, '([^\r\n=]+)\|x64\s*=') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique
+          Write-Host "Available x64 configs: $($configs -join ', ')"
+
+          $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Release' -and $_ -notmatch 'Log' } | Select-Object -First 1
+          if (-not $chosen) {
+            $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Final' } | Select-Object -First 1
+          }
+          if (-not $chosen) {
+            $chosen = $configs | Where-Object { $_ -match 'SDL' } | Select-Object -First 1
+          }
+          if (-not $chosen) {
+            $chosen = "Final"
+          }
+          Write-Host "Selected configuration: $chosen | Platform: x64"
+
+          msbuild $sln.FullName /m /p:Configuration="$chosen" /p:Platform=x64 /p:PlatformToolset=v143 /v:minimal
+
+      - name: Collect built ctp2.exe and DLLs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release_korean_win64" | Out-Null
+          $exes = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "ctp2.exe" | Sort-Object LastWriteTime -Descending
+          if (-not $exes) {
+            throw "ctp2.exe not found after build!"
+          }
+          $mainExe = $exes | Select-Object -First 1
+          Write-Host "Built exe: $($mainExe.FullName)"
+          Copy-Item $mainExe.FullName -Destination "release_korean_win64\ctp2.exe" -Force
+          Get-ChildItem -Path $mainExe.DirectoryName -Filter "*.dll" | Copy-Item -Destination "release_korean_win64\" -Force
+
+      - name: Upload CTP2 Korean Win64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CTP2-Korean-Win64-SDL2
+          path: release_korean_win64/
