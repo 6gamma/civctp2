@@ -28,6 +28,7 @@
 // Modifications from the original Activision code:
 //
 // - Added support for Japanese characters (by t.s. 2003-12)
+// - Added UTF-8 / CP949 Unicode glyph caching and Korean font fallback
 //
 //----------------------------------------------------------------------------
 //
@@ -45,7 +46,8 @@
 // Library dependencies
 //----------------------------------------------------------------------------
 
-// #include <>
+#include <string>
+#include <unordered_map>
 
 //----------------------------------------------------------------------------
 // Export overview
@@ -136,9 +138,6 @@ public:
 	sint32		GetTabSkip( void ) const { return m_tabSkip; }
 	sint32		SetTabSkip( sint32 tabSkip );
 
-
-
-
 	sint32		GetMaxHeight( void ) const { return m_maxHeight; }
 	sint32		SetMaxHeight( sint32 maxHeight );
 	sint32		GetBaseLine( void ) const { return m_baseLine; }
@@ -171,11 +170,13 @@ public:
 		sint16		advance;
 	};
 
-
 	GlyphInfo *GetGlyphInfo( MBCHAR c );
+	GlyphInfo *GetGlyphInfoUnicode( uint16 code );
 #if defined(_JAPANESE)
 	GlyphInfo *GetGlyphInfo( const MBCHAR *c );
 #endif
+
+	size_t DecodeNextChar( const MBCHAR *ptr, const MBCHAR *stop, uint16 &outCode ) const;
 
 	AUI_ERRCODE RenderLine(
 		aui_Surface *surface,
@@ -196,7 +197,6 @@ public:
 		bool midWordBreaks = false,
 		bool modWordBreaksOnly = false );
 
-
 	AUI_ERRCODE GetLineInfo(
 		RECT *wrap,
 		POINT *penPos,
@@ -207,11 +207,7 @@ public:
 		bool midWordBreaks = false,
 		bool midWordBreaksOnly = false );
 
-
-
-
 	sint32 GetStringWidth( const MBCHAR *string );
-
 
 	AUI_ERRCODE RenderGlyph(
 		aui_Surface *destSurf,
@@ -226,9 +222,6 @@ public:
 #ifdef _DEBUG
 	void DumpCachedSurfaces( aui_Surface *destSurf = NULL );
 #endif
-
-
-
 
 	AUI_ERRCODE RenderGlyph16(
 		aui_Surface *destSurf,
@@ -249,7 +242,6 @@ protected:
 	{ return m_glyphs[ c ].surface != NULL; }
 #endif
 
-
 	MBCHAR m_descriptor[ k_AUI_BITMAPFONT_MAXDESCLEN + 1 ];
 
 	MBCHAR		m_ttffile[ MAX_PATH + 1 ];
@@ -265,6 +257,7 @@ protected:
 #else
 	GlyphInfo m_glyphs[ 65536 ];
 #endif
+	std::unordered_map<uint16, GlyphInfo> m_unicodeGlyphs;
 
 	sint32 m_curOffset;
 	sint32 m_maxHeight;
