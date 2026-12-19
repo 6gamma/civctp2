@@ -44,30 +44,37 @@ jobs:
             Get-ChildItem -Path "NASM" -File | Where-Object { $_.Extension -in ".props", ".targets", ".xml" } | Copy-Item -Destination $bcDir -Force
           }
 
-      - name: Locate Solution and Build x64 SDL2 Release
+      - name: Locate Main CTP2 Solution and Build x64 SDL2
         shell: pwsh
         env:
           CDKDIR: ${{ github.workspace }}
         run: |
-          $sln = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "*.sln" | Sort-Object { $_.Name.Length } | Select-Object -First 1
+          $allSlns = Get-ChildItem -Path "ctp2_code" -Recurse -Filter "*.sln"
+          Write-Host "All .sln files:"
+          $allSlns | ForEach-Object { Write-Host "  $($_.FullName)" }
+
+          $sln = $allSlns | Where-Object { $_.FullName -notmatch '\\libs\\' } | Sort-Object { $_.DirectoryName.Length } | Select-Object -First 1
           if (-not $sln) {
-            throw "No .sln file found under ctp2_code"
+            $sln = $allSlns | Where-Object { $_.Name -match 'ctp|civ' } | Select-Object -First 1
           }
-          Write-Host "Found solution: $($sln.FullName)"
+          if (-not $sln) {
+            throw "Main CTP2 .sln file not found under ctp2_code"
+          }
+          Write-Host "Using solution: $($sln.FullName)"
 
           $slnText = Get-Content $sln.FullName -Raw
           $configs = [regex]::Matches($slnText, '([^\r\n=]+)\|x64\s*=') | ForEach-Object { $_.Groups[1].Value.Trim() } | Select-Object -Unique
           Write-Host "Available x64 configs: $($configs -join ', ')"
 
-          $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Release' -and $_ -notmatch 'Log' } | Select-Object -First 1
+          $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Final|Release' -and $_ -notmatch 'Log|Debug' } | Select-Object -First 1
           if (-not $chosen) {
-            $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -match 'Final' } | Select-Object -First 1
+            $chosen = $configs | Where-Object { $_ -match 'SDL' -and $_ -notmatch 'Debug' } | Select-Object -First 1
           }
           if (-not $chosen) {
-            $chosen = $configs | Where-Object { $_ -match 'SDL' } | Select-Object -First 1
+            $chosen = $configs | Where-Object { $_ -match 'Final|Release' } | Select-Object -First 1
           }
           if (-not $chosen) {
-            $chosen = "Final"
+            $chosen = $configs | Select-Object -First 1
           }
           Write-Host "Selected configuration: $chosen | Platform: x64"
 
