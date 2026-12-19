@@ -18,6 +18,31 @@ jobs:
       - name: Setup MSBuild (Visual Studio 2022)
         uses: microsoft/setup-msbuild@v2
 
+      - name: Setup flex, bison, byacc & repo bin in PATH
+        shell: pwsh
+        run: |
+          if (Test-Path "bin") {
+            $binPath = (Resolve-Path "bin").Path
+            Write-Host "Repo bin contents:"
+            Get-ChildItem $binPath | ForEach-Object { Write-Host "  $($_.Name)" }
+            Add-Content -Path $env:GITHUB_PATH -Value $binPath
+          }
+          choco install winflexbison3 -y --no-progress
+          $toolsDir = "C:\ctp2_tools"
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          $winFlex = Get-Command win_flex.exe -ErrorAction SilentlyContinue
+          $winBison = Get-Command win_bison.exe -ErrorAction SilentlyContinue
+          if ($winFlex) {
+            Copy-Item $winFlex.Source (Join-Path $toolsDir "flex.exe") -Force
+          }
+          if ($winBison) {
+            Copy-Item $winBison.Source (Join-Path $toolsDir "bison.exe") -Force
+            if (-not (Test-Path "bin\byacc.exe")) {
+              Copy-Item $winBison.Source (Join-Path $toolsDir "byacc.exe") -Force
+            }
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $toolsDir
+
       - name: Install NASM & BuildCustomizations
         shell: pwsh
         run: |
