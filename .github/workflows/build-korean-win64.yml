@@ -25,8 +25,8 @@ jobs:
           $vsPath = &$vswhere -latest -property installationPath
           Write-Host "VS Path: $vsPath"
 
-          $vcDir = Join-Path$vsPath "VC"
-          $bcDir = Join-Path$vsPath "MSBuild\Microsoft\VC\v170\BuildCustomizations"
+          $vcDir = Join-Path $vsPath "VC"
+          $bcDir = Join-Path $vsPath "MSBuild\Microsoft\VC\v170\BuildCustomizations"
           if (-not (Test-Path $bcDir)) {
             $bcDir = (Get-ChildItem -Path$vsPath -Directory -Recurse -Filter "BuildCustomizations" | Select-Object -First 1).FullName
           }
