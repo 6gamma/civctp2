@@ -209,8 +209,10 @@ typedef uint32	playerHdl_t;		/* Handle for a player or group */
 /* Macro to allow older drivers to compile */
 #ifdef COMM_INST
 #define COMM_3RDPARAM ,void *commPtr
+#define COMM_3RDARG(p) , (p)
 #else
 #define COMM_3RDPARAM
+#define COMM_3RDARG(p)
 #endif
 
 /* Values for status field of result structures. */
