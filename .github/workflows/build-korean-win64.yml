@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - 'ctp2_code/ui/aui_common/aui_bitmapfont.*'
+      - 'ctp2_code/ui/aui_common/aui_textfield.*'
+      - 'ctp2_code/ctp/civ3_main.cpp'
       - 'ctp2_code/libs/anet/**'
       - '.github/workflows/build-korean-win64*.yml'
 

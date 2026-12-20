@@ -605,6 +605,12 @@ void aui_TextField::UpdateView()
 		if(invisibleNum > 0)
 		{
 			m_viewStart += invisibleNum;
+			size_t textLen = strlen(m_Text);
+			if (m_viewStart > textLen) m_viewStart = textLen;
+			while (m_viewStart < textLen && (static_cast<unsigned char>(m_Text[m_viewStart]) & 0xC0) == 0x80)
+			{
+				m_viewStart++;
+			}
 		}
 	}
 
@@ -983,6 +989,57 @@ this is then processed by ui_HandleKeypress (keypress.cpp)
 where first HandleKey of the topWindow is called, which passes HandleKey to child elements of aui_control, as is aui_win and parent of aui_textfield
 here in aui_TextField HandleKey of aui_control is overwritten such that the keys are appended to the current text field string
  */
+static size_t Utf8PrevBoundary(const std::string &str, size_t pos)
+{
+	if (pos == 0) return 0;
+	if (pos > str.length()) pos = str.length();
+	pos--;
+	while (pos > 0 && (static_cast<unsigned char>(str[pos]) & 0xC0) == 0x80)
+	{
+		pos--;
+	}
+	return pos;
+}
+
+static size_t Utf8NextBoundary(const std::string &str, size_t pos)
+{
+	if (pos >= str.length()) return str.length();
+	pos++;
+	while (pos < str.length() && (static_cast<unsigned char>(str[pos]) & 0xC0) == 0x80)
+	{
+		pos++;
+	}
+	return pos;
+}
+
+static std::string Utf8EncodeCodepoint(uint32 cp)
+{
+	std::string out;
+	if (cp < 0x80)
+	{
+		out.push_back(static_cast<char>(cp));
+	}
+	else if (cp < 0x800)
+	{
+		out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+		out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+	}
+	else if (cp < 0x10000)
+	{
+		out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+		out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+		out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+	}
+	else if (cp <= 0x10FFFF)
+	{
+		out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+		out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+		out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+		out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+	}
+	return out;
+}
+
 bool aui_TextField::HandleKey(uint32 wParam)
 {
 	if ( GetKeyboardFocus() == this )
@@ -1031,18 +1088,12 @@ bool aui_TextField::HandleKey(uint32 wParam)
 				{
 					if (str.length() > 0 && m_selStart > 0)
 					{
-						if (str.length() <= m_selStart)
-						{
-							str.pop_back(); //lop off character
-							SetFieldText(str.c_str()); // c++ string to char array, use SetFieldText (not just modify m_Text) to cause re-drawing
-						}
-						else
-						{
-							m_selStart--;
-							m_selEnd--;
-							str.erase(m_selStart, 1);
-							SetFieldText(str.c_str(), m_selStart); // c++ string to char array, use SetFieldText (not just modify m_Text) to cause re-drawing
-						}
+						size_t curPos = (m_selStart > str.length()) ? str.length() : m_selStart;
+						size_t prevPos = Utf8PrevBoundary(str, curPos);
+						str.erase(prevPos, curPos - prevPos);
+						m_selStart = prevPos;
+						m_selEnd = prevPos;
+						SetFieldText(str.c_str(), m_selStart);
 					}
 				}
 				else if(m_selEnd > m_selStart)
@@ -1070,8 +1121,9 @@ bool aui_TextField::HandleKey(uint32 wParam)
 				{
 					if (str.length() > 0 && static_cast<size_t>(m_selStart) < str.length())
 					{
-						str.erase(m_selStart, 1);
-						SetFieldText(str.c_str(), m_selStart); // c++ string to char array, use SetFieldText (not just modify m_Text) to cause re-drawing
+						size_t nextPos = Utf8NextBoundary(str, m_selStart);
+						str.erase(m_selStart, nextPos - m_selStart);
+						SetFieldText(str.c_str(), m_selStart);
 					}
 				}
 				else if(m_selEnd > m_selStart)
@@ -1101,7 +1153,7 @@ bool aui_TextField::HandleKey(uint32 wParam)
 			case SDLK_LEFT  + 256:
 				if(m_selStart == m_selEnd)
 				{
-					if(m_selEnd > 0) m_selEnd--;
+					if(m_selEnd > 0) m_selEnd = Utf8PrevBoundary(std::string(m_Text), m_selEnd);
 
 					m_selStart = m_selEnd;
 				}
@@ -1119,7 +1171,7 @@ bool aui_TextField::HandleKey(uint32 wParam)
 			case SDLK_RIGHT + 256:
 				if(m_selStart == m_selEnd)
 				{
-					if(strlen(m_Text) > m_selEnd) m_selEnd++;
+					if(strlen(m_Text) > m_selEnd) m_selEnd = Utf8NextBoundary(std::string(m_Text), m_selEnd);
 					m_selStart = m_selEnd;
 				}
 				else if(m_selEnd > m_selStart)
@@ -1140,11 +1192,11 @@ bool aui_TextField::HandleKey(uint32 wParam)
 				//		if (m_multiLine) /* ToDo: Implement multiline */;
 				break;
 			case SDLK_LEFT  + 512:
-				if(m_selEnd > 0) m_selEnd--;
+				if(m_selEnd > 0) m_selEnd = Utf8PrevBoundary(std::string(m_Text), m_selEnd);
 				UpdateView();
 				break;
 			case SDLK_RIGHT + 512:
-				if(strlen(m_Text) > m_selEnd) m_selEnd++;
+				if(strlen(m_Text) > m_selEnd) m_selEnd = Utf8NextBoundary(std::string(m_Text), m_selEnd);
 				UpdateView();
 				break;
 			case SDLK_UP    + 768:
@@ -1251,23 +1303,15 @@ bool aui_TextField::HandleKey(uint32 wParam)
 			case ' ':
 			// fprintf(stderr, "%s L%d: space!\n", __FILE__, __LINE__);
 			default:
-			{ // append char to char array, apparently easiest with std::string
+			{
+				std::string utf8 = Utf8EncodeCodepoint(wParam);
+				if (utf8.empty()) break;
 
-				size_t selLength = (m_selStart < m_selEnd) ? m_selEnd - m_selStart: m_selStart - m_selEnd;
+				size_t selLength = (m_selStart < m_selEnd) ? m_selEnd - m_selStart : m_selStart - m_selEnd;
 				// Don't let any more characters in if you're at the max.
-				if ( (sint32)strlen( m_Text ) - selLength >= GetMaxFieldLen() - 1) break;
+				if ((sint32)strlen(m_Text) - (sint32)selLength + (sint32)utf8.size() >= (sint32)GetMaxFieldLen()) break;
 
-#if 0
-				// Attempt to put unicode characters in, but does not work
-				// Maybe the whole thing has to be converted
-				std::string source(m_Text); // char array to c++ string
-				std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-				std::wstring wide_str = converter.from_bytes(source);
-
-				wide_str += static_cast<wchar_t>(wParam); // Append wide char to wide string
-				std::string str = converter.to_bytes(wide_str);
-#else
-				std::string str(m_Text); // char array to c++ string
+				std::string str(m_Text);
 
 				if (m_selEnd > m_selStart)
 				{
@@ -1280,12 +1324,10 @@ bool aui_TextField::HandleKey(uint32 wParam)
 					m_selStart = m_selEnd;
 				}
 
-
-				str.insert(m_selStart, 1, static_cast<char>(wParam));
-				m_selStart++;
-				m_selEnd++;
-#endif
-				SetFieldText(str.c_str(), m_selStart); // c++ string to char array, use SetFieldText (not just modify m_Text) to cause re-drawing
+				str.insert(m_selStart, utf8);
+				m_selStart += utf8.size();
+				m_selEnd = m_selStart;
+				SetFieldText(str.c_str(), m_selStart);
 				g_soundManager->AddGameSound(GAMESOUNDS_EDIT_TEXT);// play key sound ;-)
 				break;
 			}

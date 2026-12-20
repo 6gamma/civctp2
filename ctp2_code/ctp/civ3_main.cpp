@@ -2431,17 +2431,44 @@ int SDLMessageHandler(void* userdata, SDL_Event* event)
 		}
 		pendingKpDigit = '\0';
 
-		std::string source(event->text.text);
-		std::wstring_convert<std::codecvt_utf8<wchar_t>> converter;
-		std::wstring wide_str = converter.from_bytes(source);
+		const unsigned char *p = reinterpret_cast<const unsigned char *>(event->text.text);
+		while (*p)
+		{
+			uint32 cp = 0;
+			if (*p < 0x80)
+			{
+				cp = *p++;
+			}
+			else if ((*p & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80)
+			{
+				cp = ((*p & 0x1F) << 6) | (p[1] & 0x3F);
+				p += 2;
+			}
+			else if ((*p & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80)
+			{
+				cp = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+				p += 3;
+			}
+			else if ((*p & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80)
+			{
+				cp = ((*p & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F);
+				p += 4;
+			}
+			else
+			{
+				p++;
+				continue;
+			}
 
-		// Unmodified digits 0-9 are already dispatched on SDL_KEYDOWN above,
-		// unless text input is active, in which case SDL_KEYDOWN deferred to
-		// this event instead; discarding here too would drop the digit entirely.
-		if (!SDL_IsTextInputActive() && !wide_str.empty() && wide_str[0] >= L'0' && wide_str[0] <= L'9') {
-			break;
+			// Unmodified digits 0-9 are already dispatched on SDL_KEYDOWN above,
+			// unless text input is active, in which case SDL_KEYDOWN deferred to
+			// this event instead; discarding here too would drop the digit entirely.
+			if (!SDL_IsTextInputActive() && cp >= '0' && cp <= '9')
+			{
+				continue;
+			}
+			ui_HandleKeypress(cp, 0);
 		}
-		ui_HandleKeypress(wide_str.c_str()[0], 0);
 
 		break;
 	}
